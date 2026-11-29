@@ -21,6 +21,7 @@ typedef struct {
 } nx_heap_stats_t;
 
 void nx_heap_init(void *base, size_t size);
+void nx_heap_add(void *base, size_t size);
 void *nx_malloc(size_t n);
 /* Core heap only: NULL (and a counted miss) when it cannot serve n. */
 void *nx_heap_alloc_only(size_t n);

@@ -17,6 +17,8 @@
 /* 16 KiB: the first console report showed a peak of 12.4 KiB in use, and the
  * 64 KiB tried first left the bump pools without room (all three ran out). */
 #define NX_HEAP_SIZE (16u * 1024u)
+#define NX_HEAP_AHB_SIZE (12u * 1024u)
+static void *s_heap2;
 
 static uint8_t *s_bonus;
 static size_t s_bonus_left;
@@ -58,6 +60,15 @@ void gw_mem_init(void)
 	if (s_bonus && s_bonus_left >= NX_HEAP_SIZE + 16u * 1024u) {
 		s_bonus_left -= NX_HEAP_SIZE;
 		nx_heap_init(s_bonus + s_bonus_left, NX_HEAP_SIZE);
+		/* 16 KiB filled up on the console (peak 16344, four requests went to the firmware
+		 * heap), and the bump pools cannot give more: the big maps need them for objects.
+		 * The rest comes as one block asked of the firmware heap, once, for the session
+		 * (it had 20 KiB idle); what is in it is the core's, like the first region. */
+		if (ahb_get_free_size() >= NX_HEAP_AHB_SIZE + 6u * 1024u) {
+			s_heap2 = gw_firmware_abi()->malloc(NX_HEAP_AHB_SIZE);
+			if (s_heap2)
+				nx_heap_add(s_heap2, NX_HEAP_AHB_SIZE);
+		}
 	} else {
 		nx_heap_init(NULL, 0);          /* (no bonus pool: firmware heap only) */
 	}
@@ -89,7 +100,7 @@ void gw_mem_report(const char *tag, int stage)
 		return;
 	fprintf(f, "Cave Story memory report (save states, phase 1)\n");
 	fprintf(f, "last: %s, stage %d (report %u)\n\n", tag ? tag : "?", stage, reports);
-	fprintf(f, "core heap: %u bytes\n", (unsigned)st.heap_size);
+	fprintf(f, "core heap: %u bytes (second region at %08x)\n", (unsigned)st.heap_size, (unsigned)(uintptr_t)s_heap2);
 	fprintf(f, "  in use now %u, peak %u, largest free block %u, live blocks %u\n",
 	        (unsigned)st.used, (unsigned)st.peak, (unsigned)st.largest_free, (unsigned)st.blocks);
 	fprintf(f, "  did not fit (went to firmware heap): %u requests, %u bytes\n",

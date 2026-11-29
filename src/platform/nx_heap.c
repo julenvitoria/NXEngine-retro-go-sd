@@ -48,9 +48,16 @@ static uint32_t s_size;
 static nx_block_t *s_free;
 static nx_heap_stats_t s_st;
 
+/* A second region (nx_heap_add): the free list is kept in address order and only
+ * merges blocks that touch, so two regions that are apart work as one heap. */
+static uint8_t *s_base2;
+static uint32_t s_size2;
+
 static inline int ours(const void *p)
 {
-    return s_base && (const uint8_t *)p >= s_base && (const uint8_t *)p < s_base + s_size;
+    const uint8_t *q = (const uint8_t *)p;
+    return (s_base && q >= s_base && q < s_base + s_size)
+        || (s_base2 && q >= s_base2 && q < s_base2 + s_size2);
 }
 
 void nx_heap_init(void *base, size_t size)
@@ -59,6 +66,8 @@ void nx_heap_init(void *base, size_t size)
     size -= (size_t)(a - (uintptr_t)base);
     size &= ~(size_t)(NX_ALIGN - 1u);
     memset(&s_st, 0, sizeof(s_st));
+    s_base2 = NULL;
+    s_size2 = 0;
     if (size < 1024u) {
         s_base = NULL;
         s_size = 0;
@@ -72,6 +81,29 @@ void nx_heap_init(void *base, size_t size)
     s_free->magic = NX_MAGIC_FREE;
     s_free->next = NULL;
     s_st.heap_size = s_size;
+}
+
+static void heap_free(void *p);
+
+/* A second region for the same heap. It must not touch the first one. Once only. */
+void nx_heap_add(void *base, size_t size)
+{
+    uintptr_t a = ((uintptr_t)base + NX_ALIGN - 1u) & ~(uintptr_t)(NX_ALIGN - 1u);
+    if (!s_base || s_base2 || !base || size < 1024u)
+        return;
+    size -= (size_t)(a - (uintptr_t)base);
+    size &= ~(size_t)(NX_ALIGN - 1u);
+    if ((uint8_t *)a + size == s_base || s_base + s_size == (uint8_t *)a)
+        return;                                 /* (touching the first region: not supported) */
+    s_base2 = (uint8_t *)a;
+    s_size2 = (uint32_t)size;
+    nx_block_t *b = (nx_block_t *)s_base2;      /* enters the free list as a block being freed */
+    b->size = s_size2;
+    b->magic = NX_MAGIC_USED;
+    s_st.used += b->size;
+    s_st.blocks++;
+    heap_free((uint8_t *)b + NX_HDR);
+    s_st.heap_size += s_size2;
 }
 
 static void *heap_alloc(size_t n)
