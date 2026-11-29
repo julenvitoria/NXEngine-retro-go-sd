@@ -293,6 +293,9 @@ void gameloop(void)
 int32_t nexttick = 0;
 
 	game.switchstage.mapno = -1;
+#ifdef NXENGINE_GW
+	gw_state_in_loop(1);		// save states are taken and loaded only from in here
+#endif
 	
 	while(game.running && game.switchstage.mapno < 0)
 	{

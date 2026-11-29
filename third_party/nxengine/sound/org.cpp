@@ -390,10 +390,11 @@ signed char raw[256];
 		/* Contiguous PCM in RAM_EMU — AHB is already full of fonts/SIF. */
 		size_t hdr = 100 * sizeof(*wavetable);
 		size_t pcm = 100 * 256 * sizeof(signed short);
-		wavetable = (typeof(wavetable))ram_malloc(hdr);
-		signed short *blob = (signed short *)ram_malloc(pcm);
-		if (!wavetable) wavetable = (typeof(wavetable))ahb_malloc(hdr);
-		if (!blob) blob = (signed short *)ahb_malloc(pcm);
+		/* The bump pools (RAM_EMU, then the bonus pool, then DTCM), which a save state
+		 * covers. It used to fall back to the firmware heap when RAM_EMU was full, and
+		 * on the console the 400-byte table did end up there. */
+		wavetable = (typeof(wavetable))gw_alloc(hdr);
+		signed short *blob = (signed short *)gw_alloc(pcm);
 		if (!wavetable || !blob)
 		{
 			fclose(fp);
