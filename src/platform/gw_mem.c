@@ -30,6 +30,8 @@ static unsigned s_bump_fail_report;     /* report number current when it happene
 static unsigned s_reports;
 
 #define HIST_N 40
+#define FAIL_N 8
+static struct { uint32_t size, lr, report; } s_fail[FAIL_N];
 /* Who takes bump memory once the game is running (from the 3rd report on): size, caller, count. */
 #define WHO_N 48
 static struct { uint32_t size, lr, count; } s_who[WHO_N];
@@ -115,6 +117,9 @@ void gw_mem_report(const char *tag, int stage)
 	fprintf(f, "  ITCM    %u\n", (unsigned)itc_get_free_size());
 	fprintf(f, "\nbump requests with no room: %u, %u bytes (first: %u bytes, after report %u)\n",
 	        s_bump_fails, (unsigned)s_bump_fail_bytes, (unsigned)s_bump_fail_first, s_bump_fail_report);
+	for (unsigned i = 0; i < s_bump_fails && i < FAIL_N; i++)
+		fprintf(f, "  %u bytes, caller %08x, after report %u\n",
+		        (unsigned)s_fail[i].size, (unsigned)s_fail[i].lr, (unsigned)s_fail[i].report);
 	fprintf(f, "\nhistory (report: stage, free RAM_EMU / bonus / DTCM / AHB, heap in use):\n");
 	{
 		unsigned first = reports > HIST_N ? reports - HIST_N : 0;
@@ -195,6 +200,11 @@ static void *gw_alloc_from(size_t n, uint32_t lr)
 			s_bump_fail_first = n;
 			s_bump_fail_report = s_reports;
 		}
+		if (s_bump_fails < FAIL_N) {
+			s_fail[s_bump_fails].size = (uint32_t)n;
+			s_fail[s_bump_fails].lr = lr;
+			s_fail[s_bump_fails].report = s_reports;
+		}
 		s_bump_fails++;
 		s_bump_fail_bytes += n;
 	} else {
@@ -206,7 +216,7 @@ static void *gw_alloc_from(size_t n, uint32_t lr)
 void *gw_calloc(size_t count, size_t size)
 {
 	size_t n = count * size;
-	void *p = gw_alloc(n ? n : 1);
+	void *p = gw_alloc_from(n ? n : 1, (uint32_t)(uintptr_t)__builtin_return_address(0));
 	if (p)
 		memset(p, 0, n);
 	return p;
@@ -251,7 +261,7 @@ void *gw_grow(void *old, size_t old_bytes, size_t new_bytes)
 	}
 
 	/* Bump-backed grow: old block is stranded (no free on bump). */
-	void *p = gw_alloc(new_bytes);
+	void *p = gw_alloc_from(new_bytes, (uint32_t)(uintptr_t)__builtin_return_address(0));
 	if (!p)
 		return NULL;
 	if (old && old_bytes > 0)
