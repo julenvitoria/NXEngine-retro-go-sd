@@ -77,10 +77,15 @@ void gw_mem_init(void)
 	}
 }
 
-/* Memory report for sizing the core heap: rewritten on every stage load to
+/* Test builds (make MEMLOG=1). Memory report: rewritten on every stage load to
  * /data/homebrew/cavestory_mem.txt, with the peaks of the whole session. */
 void gw_mem_report(const char *tag, int stage)
 {
+#ifndef NX_MEMLOG       /* (test builds only: make MEMLOG=1) */
+	(void)tag;
+	(void)stage;
+	return;
+#endif
 	static uint32_t min_ram = 0xffffffffu, min_bonus = 0xffffffffu, min_ahb = 0xffffffffu;
 	nx_heap_stats_t st;
 	nx_heap_stats(&st);

@@ -232,9 +232,13 @@ static uint32_t st_spans(const nx_state_header_t *h, uint8_t *at[ST_SPANS], uint
 /* Files: the firmware's own calls, not the game's wrapped stdio (gw_pack). */
 #define F (gw_firmware_abi())
 
-/* What happened to the last attempts, for the console tests: /data/homebrew/cavestory_state.txt */
+/* Test builds (make MEMLOG=1): what happened to each attempt, in /data/homebrew/cavestory_state.txt */
 static void st_log(const char *what, const char *path, const char *result, const nx_state_header_t *h)
 {
+#ifndef NX_MEMLOG       /* (test builds only: make MEMLOG=1) */
+    (void)what; (void)path; (void)result; (void)h;
+    return;
+#endif
     static int n NOSAVE;
     FILE *f = F->fopen("/data/homebrew/cavestory_state.txt", n++ ? "a" : "w");
     if (!f)

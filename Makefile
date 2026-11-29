@@ -43,6 +43,12 @@ CORE_C_DEFS += \
 -DGW_PACK_STDIO_WRAP=1 \
 -DGW_NX_FS_ROOT=\"/homebrews\"
 
+# Test builds: memory report on every stage load (/data/homebrew/cavestory_mem.txt) and a log
+# of every save-state attempt (/data/homebrew/cavestory_state.txt). Usage: make MEMLOG=1
+ifeq ($(MEMLOG),1)
+CORE_C_DEFS += -DNX_MEMLOG=1
+endif
+
 # Memory test builds: a new game starts in a heavy map, with the Polar Star and 50 HP.
 # Usage: make TEST_START=weed   (Grasstown)   or   make TEST_START=sand   (Sand Zone)
 ifeq ($(TEST_START),weed)
