@@ -28,6 +28,22 @@ static unsigned s_bump_fail_report;     /* report number current when it happene
 static unsigned s_reports;
 
 #define HIST_N 40
+/* Who takes bump memory once the game is running (from the 3rd report on): size, caller, count. */
+#define WHO_N 48
+static struct { uint32_t size, lr, count; } s_who[WHO_N];
+static uint32_t s_who_other_count, s_who_other_bytes;
+
+static void who_note(size_t n, uint32_t lr)
+{
+	if (s_reports < 3)
+		return;
+	for (int i = 0; i < WHO_N; i++) {
+		if (s_who[i].count && s_who[i].size == n && s_who[i].lr == lr) { s_who[i].count++; return; }
+		if (!s_who[i].count) { s_who[i].size = (uint32_t)n; s_who[i].lr = lr; s_who[i].count = 1; return; }
+	}
+	s_who_other_count++;
+	s_who_other_bytes += (uint32_t)n;
+}
 static struct { int16_t stage; uint16_t dtc; uint32_t ram, bonus, ahb; uint16_t heap; } s_hist[HIST_N];
 
 void gw_mem_init(void)
@@ -97,6 +113,11 @@ void gw_mem_report(const char *tag, int stage)
 			        (unsigned)s_hist[i].ahb, (unsigned)s_hist[i].heap);
 		}
 	}
+	fprintf(f, "\nbump memory taken while playing (bytes x times, caller):\n");
+	for (int i = 0; i < WHO_N && s_who[i].count; i++)
+		fprintf(f, "  %u x %u, %08x\n", (unsigned)s_who[i].size, (unsigned)s_who[i].count, (unsigned)s_who[i].lr);
+	if (s_who_other_count)
+		fprintf(f, "  others: %u requests, %u bytes\n", (unsigned)s_who_other_count, (unsigned)s_who_other_bytes);
 	fclose(f);
 }
 
@@ -136,7 +157,20 @@ static void *bonus_malloc(size_t n)
 	return p;
 }
 
+static void *gw_alloc_from(size_t n, uint32_t lr);
+
 void *gw_alloc(size_t n)
+{
+	return gw_alloc_from(n, (uint32_t)(uintptr_t)__builtin_return_address(0));
+}
+
+/* For operator new (heap_alloc_mem): the caller that matters is the one of new. */
+void *gw_alloc_lr(size_t n, uint32_t lr)
+{
+	return gw_alloc_from(n, lr);
+}
+
+static void *gw_alloc_from(size_t n, uint32_t lr)
 {
 	/* Bump pools only — keep AHB free for FlushSheets metadata. */
 	void *p = ram_malloc(n);
@@ -151,6 +185,8 @@ void *gw_alloc(size_t n)
 		}
 		s_bump_fails++;
 		s_bump_fail_bytes += n;
+	} else {
+		who_note(n, lr);
 	}
 	return p;
 }
