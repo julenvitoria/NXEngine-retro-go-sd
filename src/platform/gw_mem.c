@@ -112,6 +112,7 @@ void gw_mem_report(const char *tag, int stage)
 	        (unsigned)s_bonus_left, (unsigned)min_bonus, (unsigned)s_bonus_total);
 	fprintf(f, "  DTCM    %u\n", (unsigned)dtc_get_free_size());
 	fprintf(f, "  AHB     %u / %u\n", (unsigned)ahb, (unsigned)min_ahb);
+	fprintf(f, "  ITCM    %u\n", (unsigned)itc_get_free_size());
 	fprintf(f, "\nbump requests with no room: %u, %u bytes (first: %u bytes, after report %u)\n",
 	        s_bump_fails, (unsigned)s_bump_fail_bytes, (unsigned)s_bump_fail_first, s_bump_fail_report);
 	fprintf(f, "\nhistory (report: stage, free RAM_EMU / bonus / DTCM / AHB, heap in use):\n");

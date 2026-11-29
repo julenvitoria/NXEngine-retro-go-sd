@@ -42,6 +42,15 @@ CORE_C_DEFS += \
 -DGW_PACK_STDIO_WRAP=1 \
 -DGW_NX_FS_ROOT=\"/homebrews\"
 
+# Memory test builds: a new game starts in a heavy map, with the Polar Star and 50 HP.
+# Usage: make TEST_START=weed   (Grasstown)   or   make TEST_START=sand   (Sand Zone)
+ifeq ($(TEST_START),weed)
+CORE_C_DEFS += -DNX_TEST_START=6,94,4,12
+endif
+ifeq ($(TEST_START),sand)
+CORE_C_DEFS += -DNX_TEST_START=10,94,18,32
+endif
+
 # Opt probe logs on UART (~1 Hz). Usage: make NX_PROF=1
 NX_PROF ?= 0
 ifeq ($(NX_PROF),1)

@@ -479,6 +479,19 @@ void InitNewGame(bool with_intro)
 	game.switchstage.playerx = 10;
 	game.switchstage.playery = 8;
 	game.switchstage.eventonentry = (with_intro) ? 200 : 91;
+#ifdef NX_TEST_START   /* memory test builds only: a new game starts in a heavy map, armed */
+	{
+		static const int T[4] = { NX_TEST_START };      /* map, event, x, y */
+		game.switchstage.mapno = T[0];
+		game.switchstage.eventonentry = T[1];
+		game.switchstage.playerx = T[2];
+		game.switchstage.playery = T[3];
+		player->maxHealth = 50;
+		player->hp = 50;
+		player->weapons[WPN_POLARSTAR].hasWeapon = 1;
+		player->curWeapon = WPN_POLARSTAR;
+	}
+#endif
 	
 	fade.set_full(FADE_OUT);
 }
