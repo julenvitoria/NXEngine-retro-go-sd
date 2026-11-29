@@ -36,6 +36,14 @@ void *gw_calloc_ahb(size_t count, size_t size);
 
 void *gw_grow(void *old, size_t old_bytes, size_t new_bytes);
 
+/* The regions gw_mem hands out, for the save states (gw_state.c). */
+typedef struct {
+	uint8_t *bonus_base, *bonus_top, *bonus_limit;   /* bump part of the LUT8 bonus pool */
+	uint8_t *heap1, *heap2;                          /* the core heap's two regions */
+	size_t heap1_size, heap2_size;
+} gw_mem_regions_t;
+void gw_mem_regions(gw_mem_regions_t *r);
+
 #ifdef __cplusplus
 }
 #endif

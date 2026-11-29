@@ -20,6 +20,7 @@ CORE_C_SOURCES := \
 src/gw_app.c \
 src/platform/gw_flash_assets.c \
 src/platform/gw_mem.c \
+src/platform/gw_state.c \
 src/platform/nx_heap.c \
 src/platform/gw_pack.c \
 src/platform/sdl_gw.c \

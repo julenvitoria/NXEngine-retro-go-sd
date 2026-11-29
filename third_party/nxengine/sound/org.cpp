@@ -17,6 +17,9 @@
 #endif
 
 #include "../common/basics.h"
+#ifdef NXENGINE_GW
+#include "platform/gw_state.h"
+#endif
 #include "../common/nx_prof.h"
 #include "org.h"
 #include "pxt.h"			// for loading drums
@@ -397,6 +400,10 @@ signed char raw[256];
 			staterr("load_wavetable: OOM (%u+%u)", (unsigned)hdr, (unsigned)pcm);
 			return 1;
 		}
+		/* (a save state does not cover the firmware heap: none if either landed there) */
+		if (((uintptr_t)wavetable >> 16) == 0x3000u || ((uintptr_t)wavetable >> 16) == 0x3001u ||
+		    ((uintptr_t)blob >> 16) == 0x3000u || ((uintptr_t)blob >> 16) == 0x3001u)
+			gw_state_disable("wavetable in the firmware heap");
 		memset(wavetable, 0, hdr);
 		for (wav = 0; wav < 100; wav++)
 			wavetable[wav].samples = blob + wav * 256;

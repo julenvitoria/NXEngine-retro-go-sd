@@ -50,6 +50,7 @@ static nx_heap_stats_t s_st;
 
 /* A second region (nx_heap_add): the free list is kept in address order and only
  * merges blocks that touch, so two regions that are apart work as one heap. */
+static int s_fw_live;              /* blocks got from the firmware heap, not yet freed */
 static uint8_t *s_base2;
 static uint32_t s_size2;
 
@@ -192,7 +193,10 @@ void *nx_malloc(size_t n)
     /* Not ours to serve: the firmware heap, exactly as before (counted). */
     s_st.fallbacks++;
     s_st.fallback_bytes += n;
-    return gw_firmware_abi()->malloc(n);
+    void *q = gw_firmware_abi()->malloc(n);
+    if (q)
+        s_fw_live++;
+    return q;
 }
 
 void nx_free(void *p)
@@ -201,8 +205,11 @@ void nx_free(void *p)
         return;
     if (ours(p))
         heap_free(p);
-    else
+    else {
+        if (s_fw_live > 0)
+            s_fw_live--;
         gw_firmware_abi()->free(p);
+    }
 }
 
 void *nx_calloc(size_t count, size_t size)
@@ -236,6 +243,10 @@ void *nx_realloc(void *p, size_t n)
     heap_free(p);
     return q;
 }
+
+/* Blocks the game holds in the firmware heap (a save state cannot cover them). */
+int nx_heap_fw_live(void) { return s_fw_live; }
+void nx_heap_note_fw_alloc(void) { s_fw_live++; }
 
 int nx_heap_owns(const void *p)
 {

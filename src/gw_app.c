@@ -24,6 +24,7 @@
 #include "platform/gw_nx_config.h"
 #include "platform/gw_pack.h"
 #include "gw_mem.h"
+#include "platform/gw_state.h"
 
 void wdog_refresh(void);
 void HAL_Delay(uint32_t ms);
@@ -112,8 +113,8 @@ char *gw_nx_resolve_nxpk_path(char *buf, size_t buflen)
     return buf;
 }
 
-static bool SaveState(const char *path) { (void)path; return false; }
-static bool LoadState(const char *path) { (void)path; return false; }
+static bool SaveState(const char *path) { return gw_state_save(path); }
+static bool LoadState(const char *path) { return gw_state_load(path); }
 static void *Screenshot(void)
 {
     lcd_wait_for_vblank();
@@ -213,8 +214,7 @@ static void fatal_return_to_launcher(const char *line1, const char *line2)
 
 void app_main(uint8_t load_state, uint8_t start_paused, int8_t save_slot)
 {
-    (void)load_state;
-    (void)save_slot;
+    gw_state_set_boot(load_state, save_slot);
 
     odroid_system_init(APP_ID, GW_NX_SAMPLE_RATE);
     odroid_system_emu_init(&LoadState, &SaveState, &Screenshot,
@@ -222,6 +222,7 @@ void app_main(uint8_t load_state, uint8_t start_paused, int8_t save_slot)
 
     /* DTCM bump for session-lifetime hot data (sprite dirs, font glyphs). */
     dtc_init();
+    gw_state_mark_dtc();
 
     /* LUT8: 2×75 KiB FB + ~150 KiB bonus (matches Cave Story 8bpp assets). */
     lcd_setup_framebuffers(LCD_MODE_LUT8);
@@ -277,6 +278,7 @@ void app_main(uint8_t load_state, uint8_t start_paused, int8_t save_slot)
         (void)probe;
         if (gw_pack_init(pack, pack_sz) != 0)
             fatal_return_to_launcher("bad nxpk", "clear flash cache");
+        gw_state_set_pack(pack, pack_sz);
     }
 #endif
     odroid_overlay_draw_progress_bar("Cave Story data", 100);

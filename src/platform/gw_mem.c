@@ -7,6 +7,7 @@
 #include "gw_lcd.h"
 #include "gw_malloc.h"
 #include "nx_heap.h"
+#include "gw_state.h"
 #include "gw_firmware_abi.h"
 #include "gw_nx_config.h"
 
@@ -16,11 +17,14 @@
  * still goes to the firmware's AHB heap, as before, and is counted. */
 /* 16 KiB: the first console report showed a peak of 12.4 KiB in use, and the
  * 64 KiB tried first left the bump pools without room (all three ran out). */
-#define NX_HEAP_SIZE (16u * 1024u)
+#define NX_HEAP_SIZE (24u * 1024u)
 #define NX_HEAP_AHB_SIZE (12u * 1024u)
 static void *s_heap2;
 
 static uint8_t *s_bonus;
+static uint8_t *s_bonus_base;
+static uint8_t *s_heap1;
+static size_t s_heap1_size, s_heap2_size;
 static size_t s_bonus_left;
 static size_t s_bonus_total;
 static unsigned s_bump_fails;           /* gw_alloc() calls that found no room */
@@ -58,18 +62,23 @@ void gw_mem_init(void)
 	if (lcd_get_mode() == LCD_MODE_LUT8) {
 		lcd_get_bonus_pool(&s_bonus, &s_bonus_left);
 		s_bonus_total = s_bonus_left;
+		s_bonus_base = s_bonus;
 	}
 	if (s_bonus && s_bonus_left >= NX_HEAP_SIZE + 16u * 1024u) {
 		s_bonus_left -= NX_HEAP_SIZE;
 		nx_heap_init(s_bonus + s_bonus_left, NX_HEAP_SIZE);
+		s_heap1 = s_bonus + s_bonus_left;
+		s_heap1_size = NX_HEAP_SIZE;
 		/* 16 KiB filled up on the console (peak 16344, four requests went to the firmware
 		 * heap), and the bump pools cannot give more: the big maps need them for objects.
 		 * The rest comes as one block asked of the firmware heap, once, for the session
 		 * (it had 20 KiB idle); what is in it is the core's, like the first region. */
 		if (ahb_get_free_size() >= NX_HEAP_AHB_SIZE + 6u * 1024u) {
 			s_heap2 = gw_firmware_abi()->malloc(NX_HEAP_AHB_SIZE);
-			if (s_heap2)
+			if (s_heap2) {
 				nx_heap_add(s_heap2, NX_HEAP_AHB_SIZE);
+				s_heap2_size = NX_HEAP_AHB_SIZE;
+			}
 		}
 	} else {
 		nx_heap_init(NULL, 0);          /* (no bonus pool: firmware heap only) */
@@ -107,7 +116,12 @@ void gw_mem_report(const char *tag, int stage)
 	        (unsigned)st.used, (unsigned)st.peak, (unsigned)st.largest_free, (unsigned)st.blocks);
 	fprintf(f, "  did not fit (went to firmware heap): %u requests, %u bytes\n",
 	        (unsigned)st.fallbacks, (unsigned)st.fallback_bytes);
-	fprintf(f, "  bad frees: %u\n\n", (unsigned)st.bad_frees);
+	fprintf(f, "  bad frees: %u\n", (unsigned)st.bad_frees);
+	{
+		const char *off = gw_state_off_reason();
+		fprintf(f, "  blocks alive in the firmware heap: %d\n", nx_heap_fw_live());
+		fprintf(f, "save states: %s%s\n\n", off ? "off: " : "on", off ? off : "");
+	}
 	fprintf(f, "free now / lowest this session:\n");
 	fprintf(f, "  RAM_EMU %u / %u\n", (unsigned)ram, (unsigned)min_ram);
 	fprintf(f, "  bonus   %u / %u (of %u, heap taken out)\n",
@@ -136,6 +150,17 @@ void gw_mem_report(const char *tag, int stage)
 	if (s_who_other_count)
 		fprintf(f, "  others: %u requests, %u bytes\n", (unsigned)s_who_other_count, (unsigned)s_who_other_bytes);
 	fclose(f);
+}
+
+void gw_mem_regions(gw_mem_regions_t *r)
+{
+	r->bonus_base = s_bonus_base;
+	r->bonus_top = s_bonus;
+	r->bonus_limit = s_bonus_base ? s_bonus + s_bonus_left : NULL;
+	r->heap1 = s_heap1;
+	r->heap1_size = s_heap1_size;
+	r->heap2 = (uint8_t *)s_heap2;
+	r->heap2_size = s_heap2_size;
 }
 
 void gw_mem_log(const char *tag)
@@ -232,7 +257,10 @@ void *gw_alloc_ahb(size_t n)
 	/* Did not fit in the core heap: the firmware heap, with the same margin as before. */
 	if (ahb_get_free_size() < (n + 256u))
 		return NULL;
-	return gw_firmware_abi()->malloc(n);
+	void *q = gw_firmware_abi()->malloc(n);
+	if (q)
+		nx_heap_note_fw_alloc();
+	return q;
 }
 
 void *gw_calloc_ahb(size_t count, size_t size)

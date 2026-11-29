@@ -16,6 +16,7 @@
 #include "main.fdh"
 #ifdef NXENGINE_GW
 #include "gw_mem.h"
+#include "platform/gw_state.h"
 #endif
 #if !defined(NXENGINE_GW)
 #include "platform/gw_pack.h"
@@ -257,6 +258,9 @@ bool freshstart;
 			weapon_introslide();
 		
 		gameloop();
+#ifdef NXENGINE_GW
+		gw_state_in_loop(0);
+#endif
 		game.stageboss.OnMapExit();
 		freshstart = false;
 	}

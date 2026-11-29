@@ -29,6 +29,8 @@ void nx_free(void *p);
 void *nx_calloc(size_t count, size_t size);
 void *nx_realloc(void *p, size_t n);
 int nx_heap_owns(const void *p);
+int nx_heap_fw_live(void);
+void nx_heap_note_fw_alloc(void);
 void nx_heap_stats(nx_heap_stats_t *out);
 void nx_heap_region(void **base, size_t *size);
 
