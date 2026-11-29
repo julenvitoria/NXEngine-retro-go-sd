@@ -47,7 +47,7 @@ extern uint8_t __NX_SAVE_BSS_START__[], __NX_SAVE_BSS_END__[];
 extern uint8_t __CORE_ITCM_CODE_END__[];
 
 #define NX_STATE_MAGIC   0x5453584Eu       /* "NXST" */
-#define NX_STATE_VERSION 1u
+#define NX_STATE_VERSION 2u
 #define ST_SPANS 7
 #define ST_IO_SIZE 4096u
 
@@ -245,6 +245,10 @@ static void st_log(const char *what, const char *path, const char *result, const
                      nx_heap_fw_live());
     F->fwrite(line, 1, (size_t)k, f);
     if (h) {
+        k = snprintf(line, sizeof line,
+                     "  build %08x fw %08x pack %08x+%u id %08x\n", (unsigned)h->build_id, (unsigned)h->abi_id,
+                     (unsigned)h->pack_base, (unsigned)h->pack_size, (unsigned)h->pack_id);
+        F->fwrite(line, 1, (size_t)k, f);
         k = snprintf(line, sizeof line,
                      "  data %u bss %u ram %08x..%08x bonus %08x..%08x dtc %08x..%08x heaps %08x+%u %08x+%u payload %u\n",
                      (unsigned)h->data_len, (unsigned)h->bss_len, (unsigned)h->ram_base, (unsigned)h->ram_top,

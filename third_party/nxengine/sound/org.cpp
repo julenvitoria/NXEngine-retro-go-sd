@@ -83,7 +83,10 @@ static int OrgVolume;
 static struct
 {
 	signed short *samples;	/* 256 samples; heap so BSS stays lean */
-} *wavetable;
+} *wavetable __attribute__((section(".bss.nx_nosave")));
+/* The wave table belongs to the session, not to a save state: 51 KiB that are the same after
+ * every start, in the firmware heap, wherever that puts them. So the pointer above is kept
+ * out of the states (cavestory.ld) and nothing else may keep a pointer into the table. */
 #else
 static struct
 {
@@ -390,21 +393,14 @@ signed char raw[256];
 		/* Contiguous PCM in RAM_EMU — AHB is already full of fonts/SIF. */
 		size_t hdr = 100 * sizeof(*wavetable);
 		size_t pcm = 100 * 256 * sizeof(signed short);
-		/* The bump pools (RAM_EMU, then the bonus pool, then DTCM), which a save state
-		 * covers. It used to fall back to the firmware heap when RAM_EMU was full, and
-		 * on the console the 400-byte table did end up there. */
-		wavetable = (typeof(wavetable))gw_alloc(hdr);
-		signed short *blob = (signed short *)gw_alloc(pcm);
+		wavetable = (typeof(wavetable))ahb_malloc(hdr);
+		signed short *blob = (signed short *)ahb_malloc(pcm);
 		if (!wavetable || !blob)
 		{
 			fclose(fp);
 			staterr("load_wavetable: OOM (%u+%u)", (unsigned)hdr, (unsigned)pcm);
 			return 1;
 		}
-		/* (a save state does not cover the firmware heap: none if either landed there) */
-		if (((uintptr_t)wavetable >> 16) == 0x3000u || ((uintptr_t)wavetable >> 16) == 0x3001u ||
-		    ((uintptr_t)blob >> 16) == 0x3000u || ((uintptr_t)blob >> 16) == 0x3001u)
-			gw_state_disable("wavetable in the firmware heap");
 		memset(wavetable, 0, hdr);
 		for (wav = 0; wav < 100; wav++)
 			wavetable[wav].samples = blob + wav * 256;

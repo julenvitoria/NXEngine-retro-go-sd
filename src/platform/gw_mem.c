@@ -17,7 +17,10 @@
  * still goes to the firmware's AHB heap, as before, and is counted. */
 /* 16 KiB: the first console report showed a peak of 12.4 KiB in use, and the
  * 64 KiB tried first left the bump pools without room (all three ran out). */
-#define NX_HEAP_SIZE (24u * 1024u)
+/* One region, in the bonus pool: its address is the same in every session, which a save
+ * state needs. (A second region asked of the firmware heap landed at a different address
+ * when the game was started with "Resume", and every state was refused.) */
+#define NX_HEAP_SIZE (36u * 1024u)
 #define NX_HEAP_AHB_SIZE (12u * 1024u)
 static void *s_heap2;
 
@@ -69,17 +72,6 @@ void gw_mem_init(void)
 		nx_heap_init(s_bonus + s_bonus_left, NX_HEAP_SIZE);
 		s_heap1 = s_bonus + s_bonus_left;
 		s_heap1_size = NX_HEAP_SIZE;
-		/* 16 KiB filled up on the console (peak 16344, four requests went to the firmware
-		 * heap), and the bump pools cannot give more: the big maps need them for objects.
-		 * The rest comes as one block asked of the firmware heap, once, for the session
-		 * (it had 20 KiB idle); what is in it is the core's, like the first region. */
-		if (ahb_get_free_size() >= NX_HEAP_AHB_SIZE + 6u * 1024u) {
-			s_heap2 = gw_firmware_abi()->malloc(NX_HEAP_AHB_SIZE);
-			if (s_heap2) {
-				nx_heap_add(s_heap2, NX_HEAP_AHB_SIZE);
-				s_heap2_size = NX_HEAP_AHB_SIZE;
-			}
-		}
 	} else {
 		nx_heap_init(NULL, 0);          /* (no bonus pool: firmware heap only) */
 	}
