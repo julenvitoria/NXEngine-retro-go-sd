@@ -232,10 +232,36 @@ static uint32_t st_spans(const nx_state_header_t *h, uint8_t *at[ST_SPANS], uint
 /* Files: the firmware's own calls, not the game's wrapped stdio (gw_pack). */
 #define F (gw_firmware_abi())
 
+/* What happened to the last attempts, for the console tests: /data/homebrew/cavestory_state.txt */
+static void st_log(const char *what, const char *path, const char *result, const nx_state_header_t *h)
+{
+    static int n NOSAVE;
+    FILE *f = F->fopen("/data/homebrew/cavestory_state.txt", n++ ? "a" : "w");
+    if (!f)
+        return;
+    char line[256];
+    int k = snprintf(line, sizeof line, "%d %s: %s\n  path %s\n  in loop %d, off '%s', firmware blocks %d\n",
+                     n, what, result, path ? path : "(null)", g.in_loop, g.off ? g.off : "",
+                     nx_heap_fw_live());
+    F->fwrite(line, 1, (size_t)k, f);
+    if (h) {
+        k = snprintf(line, sizeof line,
+                     "  data %u bss %u ram %08x..%08x bonus %08x..%08x dtc %08x..%08x heaps %08x+%u %08x+%u payload %u\n",
+                     (unsigned)h->data_len, (unsigned)h->bss_len, (unsigned)h->ram_base, (unsigned)h->ram_top,
+                     (unsigned)h->bonus_base, (unsigned)h->bonus_top, (unsigned)h->dtc_base, (unsigned)h->dtc_top,
+                     (unsigned)h->heap1, (unsigned)h->heap1_size, (unsigned)h->heap2, (unsigned)h->heap2_size,
+                     (unsigned)h->payload);
+        F->fwrite(line, 1, (size_t)k, f);
+    }
+    F->fclose(f);
+}
+
 bool gw_state_save(const char *path)
 {
-    if (!g.in_loop || gw_state_off_reason())
+    if (!g.in_loop || gw_state_off_reason()) {
+        st_log("save", path, !g.in_loop ? "refused: not in the game loop" : gw_state_off_reason(), NULL);
         return false;
+    }
     nx_state_header_t h;
     st_header(&h);
     uint8_t *at[ST_SPANS];
@@ -243,9 +269,13 @@ bool gw_state_save(const char *path)
     h.payload = st_spans(&h, at, len);
 
     FILE *f = F->fopen(path, "wb");
-    if (!f)
+    if (!f) {
+        st_log("save", path, "could not create the file", &h);
         return false;
+    }
     bool ok = F->fwrite(&h, 1, sizeof h, f) == sizeof h;
+    const char *step = ok ? NULL : "header not written";
+    uint32_t written = 0;
     uint32_t sum = 2166136261u;
     for (int i = 0; ok && i < ST_SPANS; i++) {
         for (uint32_t done = 0; ok && done < len[i]; ) {
@@ -255,13 +285,20 @@ bool gw_state_save(const char *path)
             memcpy(g_io, at[i] + done, n);
             sum = fnv(sum, g_io, n);
             ok = F->fwrite(g_io, 1, n, f) == n;
+            if (ok)
+                written += n;
+            else if (!step)
+                step = "write failed (card full?)";
             done += n;
             wdog_refresh();
         }
     }
     h.checksum = sum;
-    ok = ok && F->fseek(f, 0, SEEK_SET) == 0 && F->fwrite(&h, 1, sizeof h, f) == sizeof h;
-    ok = (F->fclose(f) == 0) && ok;
+    if (ok && F->fseek(f, 0, SEEK_SET) != 0) { ok = false; step = "seek failed"; }
+    if (ok && F->fwrite(&h, 1, sizeof h, f) != sizeof h) { ok = false; step = "header not rewritten"; }
+    if (F->fclose(f) != 0 && ok) { ok = false; step = "close failed"; }
+    h.ticks = written;                   /* (log only: bytes that went out) */
+    st_log("save", path, ok ? "ok" : step, &h);
     if (!ok)
         F->remove(path);                 /* (a state cut short is no state) */
     printf("NXEngine: state %s, %u bytes%s\n", path, (unsigned)(sizeof h + h.payload), ok ? "" : " (failed)");
@@ -270,11 +307,15 @@ bool gw_state_save(const char *path)
 
 bool gw_state_load(const char *path)
 {
-    if (!g.in_loop || gw_state_off_reason())
+    if (!g.in_loop || gw_state_off_reason()) {
+        st_log("load", path, !g.in_loop ? "refused: not in the game loop" : gw_state_off_reason(), NULL);
         return false;
+    }
     FILE *f = F->fopen(path, "rb");
-    if (!f)
+    if (!f) {
+        st_log("load", path, "no such file", NULL);
         return false;
+    }
     nx_state_header_t h, now;
     st_header(&now);
     gw_mem_regions_t r;
@@ -325,6 +366,8 @@ bool gw_state_load(const char *path)
     }
     if (!ok) {
         F->fclose(f);
+        st_log("load", path, "refused: other version, firmware, pack or layout, or damaged", &h);
+        st_log("load (this session)", path, "for comparison", &now);
         printf("NXEngine: state %s not loaded (other version, firmware, pack or layout, or damaged)\n", path);
         return false;
     }
@@ -350,6 +393,7 @@ bool gw_state_load(const char *path)
     }
     g.loaded = 1;
     g.loaded_ticks = h.ticks;
+    st_log("load", path, "ok", &h);
     return true;
 }
 
