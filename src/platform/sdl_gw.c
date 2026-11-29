@@ -369,8 +369,7 @@ static int gw_surface_make_writable(SDL_Surface *s)
 
 static int gw_is_ahb_ptr(const void *p)
 {
-    uintptr_t a = (uintptr_t)p;
-    return (a >= 0x30000000u && a < 0x30020000u);
+    return gw_is_ahb(p);             /* (AHB, or the core heap: both freeable) */
 }
 
 static void gw_free_ahb_only(void *p)

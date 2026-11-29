@@ -35,6 +35,9 @@ char fname[MAXPATHLEN];
 
 	stat(" >> Entering stage %d: '%s'.", stage_no, stages[stage_no].stagename);
 	game.curmap = stage_no;		// do it now so onspawn events will have it
+#ifdef NXENGINE_GW
+	gw_mem_report("stage", stage_no);
+#endif
 	
     if (use_palette)
 	{

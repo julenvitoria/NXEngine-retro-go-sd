@@ -6,6 +6,15 @@
 
 #include "gw_lcd.h"
 #include "gw_malloc.h"
+#include "nx_heap.h"
+#include "gw_firmware_abi.h"
+#include "gw_nx_config.h"
+
+/* The core's own heap (save states, phase 1): taken from the top of the LUT8
+ * bonus pool, which the bump allocator only reaches once RAM_EMU is full.
+ * malloc/free of the core land there (see nx_heap.c); what does not fit
+ * still goes to the firmware's AHB heap, as before, and is counted. */
+#define NX_HEAP_SIZE (64u * 1024u)
 
 static uint8_t *s_bonus;
 static size_t s_bonus_left;
@@ -20,6 +29,46 @@ void gw_mem_init(void)
 		lcd_get_bonus_pool(&s_bonus, &s_bonus_left);
 		s_bonus_total = s_bonus_left;
 	}
+	if (s_bonus && s_bonus_left >= NX_HEAP_SIZE + 16u * 1024u) {
+		s_bonus_left -= NX_HEAP_SIZE;
+		nx_heap_init(s_bonus + s_bonus_left, NX_HEAP_SIZE);
+	} else {
+		nx_heap_init(NULL, 0);          /* (no bonus pool: firmware heap only) */
+	}
+}
+
+/* Memory report for sizing the core heap: rewritten on every stage load to
+ * /data/homebrew/cavestory_mem.txt, with the peaks of the whole session. */
+void gw_mem_report(const char *tag, int stage)
+{
+	static uint32_t min_ram = 0xffffffffu, min_bonus = 0xffffffffu, min_ahb = 0xffffffffu;
+	static unsigned reports;
+	nx_heap_stats_t st;
+	nx_heap_stats(&st);
+	uint32_t ram = (uint32_t)ram_get_free_size(), ahb = (uint32_t)ahb_get_free_size();
+	if (ram < min_ram) min_ram = ram;
+	if ((uint32_t)s_bonus_left < min_bonus) min_bonus = (uint32_t)s_bonus_left;
+	if (ahb < min_ahb) min_ahb = ahb;
+	reports++;
+
+	FILE *f = fopen(GW_NX_SAVE_DIR "/cavestory_mem.txt", "w");
+	if (!f)
+		return;
+	fprintf(f, "Cave Story memory report (save states, phase 1)\n");
+	fprintf(f, "last: %s, stage %d (report %u)\n\n", tag ? tag : "?", stage, reports);
+	fprintf(f, "core heap: %u bytes\n", (unsigned)st.heap_size);
+	fprintf(f, "  in use now %u, peak %u, largest free block %u, live blocks %u\n",
+	        (unsigned)st.used, (unsigned)st.peak, (unsigned)st.largest_free, (unsigned)st.blocks);
+	fprintf(f, "  did not fit (went to firmware heap): %u requests, %u bytes\n",
+	        (unsigned)st.fallbacks, (unsigned)st.fallback_bytes);
+	fprintf(f, "  bad frees: %u\n\n", (unsigned)st.bad_frees);
+	fprintf(f, "free now / lowest this session:\n");
+	fprintf(f, "  RAM_EMU %u / %u\n", (unsigned)ram, (unsigned)min_ram);
+	fprintf(f, "  bonus   %u / %u (of %u, heap taken out)\n",
+	        (unsigned)s_bonus_left, (unsigned)min_bonus, (unsigned)s_bonus_total);
+	fprintf(f, "  DTCM    %u\n", (unsigned)dtc_get_free_size());
+	fprintf(f, "  AHB     %u / %u\n", (unsigned)ahb, (unsigned)min_ahb);
+	fclose(f);
 }
 
 void gw_mem_log(const char *tag)
@@ -34,10 +83,11 @@ void gw_mem_log(const char *tag)
 	       (unsigned)s_bonus_total);
 }
 
+/* "Freeable": the firmware's AHB heap, or the core heap (nx_heap). */
 int gw_is_ahb(const void *p)
 {
 	uintptr_t a = (uintptr_t)p;
-	return (a >= 0x30000000u && a < 0x30020000u);
+	return (a >= 0x30000000u && a < 0x30020000u) || nx_heap_owns(p);
 }
 
 void gw_free_ahb(void *p)
@@ -81,9 +131,13 @@ void *gw_alloc_ahb(size_t n)
 {
 	if (n == 0)
 		n = 1;
+	void *p = nx_heap_alloc_only(n);
+	if (p)
+		return p;
+	/* Did not fit in the core heap: the firmware heap, with the same margin as before. */
 	if (ahb_get_free_size() < (n + 256u))
 		return NULL;
-	return malloc(n);
+	return gw_firmware_abi()->malloc(n);
 }
 
 void *gw_calloc_ahb(size_t count, size_t size)

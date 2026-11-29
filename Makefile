@@ -20,6 +20,7 @@ CORE_C_SOURCES := \
 src/gw_app.c \
 src/platform/gw_flash_assets.c \
 src/platform/gw_mem.c \
+src/platform/nx_heap.c \
 src/platform/gw_pack.c \
 src/platform/sdl_gw.c \
 src/platform/gw_libc_stubs.c
@@ -56,6 +57,11 @@ CORE_LDLIBS := -lm \
 	-Wl,--wrap=core_feof \
 	-Wl,--wrap=core_ferror \
 	-Wl,--wrap=core_fgetc
+
+# malloc/free/realloc/calloc of the core → its own heap (nx_heap.c) instead of
+# the firmware's AHB heap; the SDK first renames them to core_*, this renames
+# those to nx_* (save states, phase 1).
+CORE_EXTRA_REDEFINE_SYMS := src/platform/nx_heap_redefine_syms.txt
 
 # Hot .text → ITCM; sprite dirs / font pixels → DTCM via dtc_*.
 CORE_LDSCRIPT := cavestory.ld
