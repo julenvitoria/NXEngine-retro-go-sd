@@ -14,11 +14,21 @@
  * bonus pool, which the bump allocator only reaches once RAM_EMU is full.
  * malloc/free of the core land there (see nx_heap.c); what does not fit
  * still goes to the firmware's AHB heap, as before, and is counted. */
-#define NX_HEAP_SIZE (64u * 1024u)
+/* 16 KiB: the first console report showed a peak of 12.4 KiB in use, and the
+ * 64 KiB tried first left the bump pools without room (all three ran out). */
+#define NX_HEAP_SIZE (16u * 1024u)
 
 static uint8_t *s_bonus;
 static size_t s_bonus_left;
 static size_t s_bonus_total;
+static unsigned s_bump_fails;           /* gw_alloc() calls that found no room */
+static size_t s_bump_fail_bytes;
+static size_t s_bump_fail_first;        /* size of the first one */
+static unsigned s_bump_fail_report;     /* report number current when it happened */
+static unsigned s_reports;
+
+#define HIST_N 40
+static struct { int16_t stage; uint16_t dtc; uint32_t ram, bonus, ahb; uint16_t heap; } s_hist[HIST_N];
 
 void gw_mem_init(void)
 {
@@ -42,14 +52,21 @@ void gw_mem_init(void)
 void gw_mem_report(const char *tag, int stage)
 {
 	static uint32_t min_ram = 0xffffffffu, min_bonus = 0xffffffffu, min_ahb = 0xffffffffu;
-	static unsigned reports;
 	nx_heap_stats_t st;
 	nx_heap_stats(&st);
 	uint32_t ram = (uint32_t)ram_get_free_size(), ahb = (uint32_t)ahb_get_free_size();
 	if (ram < min_ram) min_ram = ram;
 	if ((uint32_t)s_bonus_left < min_bonus) min_bonus = (uint32_t)s_bonus_left;
 	if (ahb < min_ahb) min_ahb = ahb;
-	reports++;
+	s_reports++;
+	unsigned reports = s_reports;
+	{
+		unsigned i = (reports - 1) % HIST_N;
+		s_hist[i].stage = (int16_t)stage;
+		s_hist[i].ram = ram; s_hist[i].bonus = (uint32_t)s_bonus_left; s_hist[i].ahb = ahb;
+		s_hist[i].dtc = (uint16_t)(dtc_get_free_size() > 65535u ? 65535u : dtc_get_free_size());
+		s_hist[i].heap = (uint16_t)st.used;
+	}
 
 	FILE *f = fopen(GW_NX_SAVE_DIR "/cavestory_mem.txt", "w");
 	if (!f)
@@ -68,6 +85,18 @@ void gw_mem_report(const char *tag, int stage)
 	        (unsigned)s_bonus_left, (unsigned)min_bonus, (unsigned)s_bonus_total);
 	fprintf(f, "  DTCM    %u\n", (unsigned)dtc_get_free_size());
 	fprintf(f, "  AHB     %u / %u\n", (unsigned)ahb, (unsigned)min_ahb);
+	fprintf(f, "\nbump requests with no room: %u, %u bytes (first: %u bytes, after report %u)\n",
+	        s_bump_fails, (unsigned)s_bump_fail_bytes, (unsigned)s_bump_fail_first, s_bump_fail_report);
+	fprintf(f, "\nhistory (report: stage, free RAM_EMU / bonus / DTCM / AHB, heap in use):\n");
+	{
+		unsigned first = reports > HIST_N ? reports - HIST_N : 0;
+		for (unsigned r = first; r < reports; r++) {
+			unsigned i = r % HIST_N;
+			fprintf(f, "  %u: stage %d, %u / %u / %u / %u, %u\n", r + 1, (int)s_hist[i].stage,
+			        (unsigned)s_hist[i].ram, (unsigned)s_hist[i].bonus, (unsigned)s_hist[i].dtc,
+			        (unsigned)s_hist[i].ahb, (unsigned)s_hist[i].heap);
+		}
+	}
 	fclose(f);
 }
 
@@ -115,6 +144,14 @@ void *gw_alloc(size_t n)
 		p = bonus_malloc(n);
 	if (!p)
 		p = dtc_malloc(n);
+	if (!p) {
+		if (!s_bump_fails) {
+			s_bump_fail_first = n;
+			s_bump_fail_report = s_reports;
+		}
+		s_bump_fails++;
+		s_bump_fail_bytes += n;
+	}
 	return p;
 }
 
