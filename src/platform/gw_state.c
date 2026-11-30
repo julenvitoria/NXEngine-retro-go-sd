@@ -408,13 +408,16 @@ static void st_log(const char *what, const char *path, const char *result, const
     return;
 #endif
     static int n NOSAVE;
-    FILE *f = F->fopen("/data/homebrew/cavestory_state.txt", n++ ? "a" : "w");
+    n++;
+    FILE *f = F->fopen("/data/homebrew/cavestory_state.txt", "a");
     if (!f)
         return;
     char line[256];
     int k = snprintf(line, sizeof line, "%d %s: %s\n  path %s\n  in loop %d, off '%s', firmware blocks %d\n",
                      n, what, result, path ? path : "(null)", g.in_loop, g.off ? g.off : "",
                      nx_heap_fw_live());
+    F->fwrite(line, 1, (size_t)k, f);
+    k = snprintf(line, sizeof line, "  pack now at %08x, resume slot %d\n", (unsigned)g.pack_base, g.boot_slot);
     F->fwrite(line, 1, (size_t)k, f);
     if (h) {
         k = snprintf(line, sizeof line,
@@ -432,6 +435,11 @@ static void st_log(const char *what, const char *path, const char *result, const
         F->fwrite(line, 1, (size_t)k, f);
     }
     F->fclose(f);
+}
+
+void gw_state_note_pack(const char *path)
+{
+    st_log("start", path, "pack in use", NULL);
 }
 
 bool gw_state_save(const char *path)

@@ -49,8 +49,8 @@ ifeq ($(MEMLOG),1)
 CORE_C_DEFS += -DNX_MEMLOG=1
 endif
 
-# Test builds: every other start loads a copy of the pack (<name>_b.nxpk, which you put on
-# the card next to the pack), so a save state has to adjust its pointers into the pack.
+# Test builds: a start with "Resume" loads a copy of the pack (<name>_b.nxpk, which you put
+# on the card next to the pack), so a save state has to adjust its pointers into the pack.
 # Usage: make TEST_RELOC=1 MEMLOG=1
 ifeq ($(TEST_RELOC),1)
 CORE_C_DEFS += -DNX_TEST_RELOC=1

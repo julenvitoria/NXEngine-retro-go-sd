@@ -12,6 +12,7 @@ extern "C" {
 
 void gw_state_mark_dtc(void);                         /* right after dtc_init() */
 void gw_state_set_pack(const uint8_t *base, uint32_t size);
+void gw_state_note_pack(const char *path);              /* test builds: logged */
 void gw_state_set_boot(int load_state, int slot);     /* app_main's arguments */
 void gw_state_disable(const char *why);               /* this session cannot save or load */
 const char *gw_state_off_reason(void);                /* NULL: states are available */

@@ -266,23 +266,13 @@ void app_main(uint8_t load_state, uint8_t start_paused, int8_t save_slot)
             fatal_return_to_launcher("nxpk path", "too long");
         printf("NXEngine: loading %s\n", nxpk_path);
 #ifdef NX_TEST_RELOC
-        /* Test builds (make TEST_RELOC=1): every other start uses a copy of the pack,
-         * <name>_b.nxpk, which the flash cache keeps at another address. A state saved in
-         * one start and loaded in the next then has to adjust its pointers into the pack. */
-        {
-            int turn = 0;
-            FILE *tf = fopen(GW_NX_SAVE_DIR "/cavestory_reloc.txt", "rb");
-            if (tf) {
-                turn = (fgetc(tf) == '1');
-                fclose(tf);
-            }
-            tf = fopen(GW_NX_SAVE_DIR "/cavestory_reloc.txt", "wb");
-            if (tf) {
-                fputc(turn ? '0' : '1', tf);
-                fclose(tf);
-            }
+        /* Test builds (make TEST_RELOC=1): a start with "Resume" uses a copy of the pack,
+         * <name>_b.nxpk, which the flash cache keeps at another address than the pack of a
+         * normal start. A state saved in one kind of start and loaded in the other then has
+         * to adjust its pointers into the pack. */
+        if (load_state) {
             size_t n = strlen(nxpk_path);
-            if (turn && n > 5 && n + 2 < sizeof(nxpk_path))
+            if (n > 5 && n + 2 < sizeof(nxpk_path))
                 strcpy(nxpk_path + n - 5, "_b.nxpk");
         }
 #endif
@@ -301,6 +291,7 @@ void app_main(uint8_t load_state, uint8_t start_paused, int8_t save_slot)
         if (gw_pack_init(pack, pack_sz) != 0)
             fatal_return_to_launcher("bad nxpk", "clear flash cache");
         gw_state_set_pack(pack, pack_sz);
+        gw_state_note_pack(nxpk_path);
     }
 #endif
     odroid_overlay_draw_progress_bar("Cave Story data", 100);
