@@ -625,6 +625,9 @@ int i;
 	}
 	for (i = 0; i < 2; i++)
 		final_buffer[i].samples = gw_final_bufs[i];
+	gw_state_raw(gw_org_scratch_bss, sizeof(gw_org_scratch_bss));	/* samples: raw bytes */
+	gw_state_raw(gw_org_final0_bss, sizeof(gw_org_final0_bss));
+	gw_state_raw(gw_org_final1_bss, sizeof(gw_org_final1_bss));
 #else
 	// initialize the per-channel output buffers
 	for(i=0;i<16;i++)

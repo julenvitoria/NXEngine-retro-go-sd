@@ -47,7 +47,8 @@ extern uint8_t __NX_SAVE_BSS_START__[], __NX_SAVE_BSS_END__[];
 extern uint8_t __CORE_ITCM_CODE_END__[];
 
 #define NX_STATE_MAGIC   0x5453584Eu       /* "NXST" */
-#define NX_STATE_VERSION 2u
+#define NX_STATE_VERSION 3u
+#define NX_STATE_RELOC   1u               /* flags: pointers into the pack can be adjusted */
 #define ST_SPANS 7
 #define ST_IO_SIZE 4096u
 
@@ -62,6 +63,7 @@ typedef struct {
     uint32_t dtc_base, dtc_top;
     uint32_t data_len, bss_len;
     uint32_t ticks;                 /* SDL_GetTicks() when saved */
+    uint32_t flags;
     uint32_t payload;               /* bytes after the header */
     uint32_t checksum;              /* FNV-1a of the payload */
 } nx_state_header_t;
@@ -83,6 +85,171 @@ static struct {
 static uint8_t g_io[ST_IO_SIZE] NOSAVE __attribute__((aligned(8)));
 
 extern uint32_t SDL_GetTicks(void);
+
+/*
+ * Raw memory (gw_state_raw). These are part of the game's memory and travel in the state,
+ * so on load they describe the state's own buffers.
+ *   statics: ranges inside .data/.bss
+ *   bump:    one bit per 8 bytes of the three bump pools
+ *   heap:    a mark on the block (nx_heap)
+ */
+#define RAW_STATIC_N 24
+static struct { uint32_t a, b; } s_raw_static[RAW_STATIC_N];
+static uint32_t s_raw_static_n;
+static uint8_t *s_raw_bits;                 /* NULL: no map, so no adjusting */
+static struct { uint32_t base, cells, first; } s_raw_pool[3];
+static uint32_t s_raw_lost;                 /* marks that could not be recorded */
+
+void gw_state_raw_init(void)
+{
+    gw_mem_regions_t r;
+    gw_mem_regions(&r);
+    uint32_t base[3] = { g.ram_base, (uint32_t)(uintptr_t)r.bonus_base, g.dtc_base };
+    uint32_t end[3] = { (uint32_t)(uintptr_t)__RAM_EMU_END__, (uint32_t)(uintptr_t)r.bonus_limit, g.dtc_limit };
+    uint32_t cells = 0;
+    if (s_raw_bits || !r.bonus_base || !g.dtc_base)
+        return;
+    for (int i = 0; i < 3; i++) {
+        s_raw_pool[i].base = base[i] & ~7u;
+        s_raw_pool[i].cells = (end[i] - s_raw_pool[i].base + 7u) / 8u;
+        s_raw_pool[i].first = cells;
+        cells += s_raw_pool[i].cells;
+    }
+    s_raw_bits = (uint8_t *)gw_calloc((cells + 7u) / 8u, 1);
+    if (s_raw_bits)
+        gw_state_raw(s_raw_bits, (cells + 7u) / 8u);    /* (the map is raw bytes too) */
+}
+
+static int raw_pool_of(uint32_t a)
+{
+    for (int i = 0; i < 3; i++)
+        if (a >= s_raw_pool[i].base && a - s_raw_pool[i].base < s_raw_pool[i].cells * 8u)
+            return i;
+    return -1;
+}
+
+void gw_state_raw(const void *p, size_t n)
+{
+    uint32_t a = (uint32_t)(uintptr_t)p;
+    if (!p || n < 8u)
+        return;
+    if (nx_heap_owns(p)) {
+        nx_heap_set_raw((void *)(uintptr_t)a);
+        return;
+    }
+    if (a >= (uint32_t)(uintptr_t)__NX_SAVE_DATA_START__ && a < (uint32_t)(uintptr_t)__NX_SAVE_BSS_END__) {
+        for (uint32_t i = 0; i < s_raw_static_n; i++)
+            if (s_raw_static[i].a == a)
+                return;
+        if (s_raw_static_n < RAW_STATIC_N) {
+            s_raw_static[s_raw_static_n].a = a;
+            s_raw_static[s_raw_static_n].b = a + (uint32_t)n;
+            s_raw_static_n++;
+        } else {
+            s_raw_lost++;
+        }
+        return;
+    }
+    if (!s_raw_bits) {
+        if ((a >> 24) == 0x24u || (a >> 24) == 0x20u)
+            s_raw_lost++;                   /* (a bump buffer before the map existed) */
+        return;
+    }
+    int k = raw_pool_of(a);
+    if (k < 0)
+        return;
+    /* only the cells the buffer covers whole */
+    uint32_t c0 = (a - s_raw_pool[k].base + 7u) / 8u;
+    uint32_t c1 = (a + (uint32_t)n - s_raw_pool[k].base) / 8u;
+    if (c1 > s_raw_pool[k].cells)
+        c1 = s_raw_pool[k].cells;
+    for (uint32_t c = c0 + s_raw_pool[k].first; c0 < c1; c0++, c++)
+        s_raw_bits[c >> 3] |= (uint8_t)(1u << (c & 7u));
+}
+
+/* --- adjusting the pointers into the pack ------------------------------------------- */
+
+typedef struct { uint32_t lo, span, delta, count; } reloc_t;
+
+static inline void reloc_word(uint32_t *w, reloc_t *r)
+{
+    uint32_t v = *w;
+    if (v - r->lo <= r->span) {             /* [lo, lo + size], the end included */
+        *w = v + r->delta;
+        r->count++;
+    }
+}
+
+static void reloc_plain(uint8_t *p, uint32_t len, reloc_t *r)
+{
+    uint32_t a = ((uint32_t)(uintptr_t)p + 3u) & ~3u;
+    uint32_t end = ((uint32_t)(uintptr_t)p + len) & ~3u;
+    for (; a < end; a += 4u)
+        reloc_word((uint32_t *)(uintptr_t)a, r);
+}
+
+static void reloc_statics(uint8_t *p, uint32_t len, reloc_t *r)
+{
+    uint32_t a = ((uint32_t)(uintptr_t)p + 3u) & ~3u;
+    uint32_t end = ((uint32_t)(uintptr_t)p + len) & ~3u;
+    while (a < end) {
+        /* the raw range this address is in, or the next one to stop at */
+        uint32_t stop = end, skip_to = 0;
+        for (uint32_t i = 0; i < s_raw_static_n; i++) {
+            if (a >= s_raw_static[i].a && a < s_raw_static[i].b)
+                skip_to = s_raw_static[i].b;
+            else if (s_raw_static[i].a > a && s_raw_static[i].a < stop)
+                stop = s_raw_static[i].a;
+        }
+        if (skip_to) {
+            a = (skip_to + 3u) & ~3u;
+            continue;
+        }
+        /* a word that straddles the start of a raw range is left alone */
+        for (; a + 4u <= stop; a += 4u)
+            reloc_word((uint32_t *)(uintptr_t)a, r);
+        if (a < stop)
+            a = stop;
+        wdog_refresh();
+    }
+}
+
+static void reloc_bump(int k, uint8_t *p, uint32_t len, reloc_t *r)
+{
+    uint32_t a = ((uint32_t)(uintptr_t)p + 3u) & ~3u;
+    uint32_t end = ((uint32_t)(uintptr_t)p + len) & ~3u;
+    for (; a < end; a += 4u) {
+        uint32_t c = (a - s_raw_pool[k].base) / 8u + s_raw_pool[k].first;
+        if (!(s_raw_bits[c >> 3] & (1u << (c & 7u))))
+            reloc_word((uint32_t *)(uintptr_t)a, r);
+        if ((a & 0xFFFu) == 0)
+            wdog_refresh();
+    }
+}
+
+static void reloc_heap_block(uint8_t *payload, uint32_t len, int kind, void *ctx)
+{
+    if (kind == 1)
+        reloc_plain(payload, len, (reloc_t *)ctx);
+}
+
+/* After a state is in place: the pack was at old_base when it was saved and is at
+ * g.pack_base now. Returns false if the game's memory cannot be walked (it then stays
+ * unadjusted, and the game cannot go on). */
+static bool st_relocate(const nx_state_header_t *h, uint8_t *at[], uint32_t len[], uint32_t *count)
+{
+    reloc_t r = { h->pack_base, h->pack_size, g.pack_base - h->pack_base, 0 };
+    if (!s_raw_bits)
+        return false;
+    reloc_statics(at[0], len[0], &r);
+    reloc_statics(at[1], len[1], &r);
+    reloc_bump(0, at[2], len[2], &r);
+    reloc_bump(1, at[3], len[3], &r);
+    reloc_bump(2, at[6], len[6], &r);
+    bool ok = nx_heap_walk(reloc_heap_block, &r) != 0;
+    *count = r.count;
+    return ok;
+}
 
 static uint32_t fnv(uint32_t h, const uint8_t *p, uint32_t n)
 {
@@ -211,6 +378,7 @@ static void st_header(nx_state_header_t *h)
     h->data_len = (uint32_t)(__NX_SAVE_DATA_END__ - __NX_SAVE_DATA_START__);
     h->bss_len = (uint32_t)(__NX_SAVE_BSS_END__ - __NX_SAVE_BSS_START__);
     h->ticks = SDL_GetTicks();
+    h->flags = (s_raw_bits && !s_raw_lost) ? NX_STATE_RELOC : 0u;
 }
 
 /* The spans of a state, in file order. */
@@ -250,8 +418,10 @@ static void st_log(const char *what, const char *path, const char *result, const
     F->fwrite(line, 1, (size_t)k, f);
     if (h) {
         k = snprintf(line, sizeof line,
-                     "  build %08x fw %08x pack %08x+%u id %08x\n", (unsigned)h->build_id, (unsigned)h->abi_id,
-                     (unsigned)h->pack_base, (unsigned)h->pack_size, (unsigned)h->pack_id);
+                     "  build %08x fw %08x pack %08x+%u id %08x flags %u (pack now at %08x, raw marks lost %u)\n",
+                     (unsigned)h->build_id, (unsigned)h->abi_id,
+                     (unsigned)h->pack_base, (unsigned)h->pack_size, (unsigned)h->pack_id, (unsigned)h->flags,
+                     (unsigned)g.pack_base, (unsigned)s_raw_lost);
         F->fwrite(line, 1, (size_t)k, f);
         k = snprintf(line, sizeof line,
                      "  data %u bss %u ram %08x..%08x bonus %08x..%08x dtc %08x..%08x heaps %08x+%u %08x+%u payload %u\n",
@@ -331,7 +501,9 @@ bool gw_state_load(const char *path)
     bool ok = F->fread(&h, 1, sizeof h, f) == sizeof h
         && h.magic == NX_STATE_MAGIC && h.version == NX_STATE_VERSION && h.header_size == sizeof h
         && h.build_id == now.build_id && h.abi_id == now.abi_id
-        && h.pack_base == now.pack_base && h.pack_size == now.pack_size && h.pack_id == now.pack_id
+        && h.pack_size == now.pack_size && h.pack_id == now.pack_id
+        /* the same pack at another flash address: only a state whose raw memory is all marked */
+        && (h.pack_base == now.pack_base || ((h.flags & NX_STATE_RELOC) && (now.flags & NX_STATE_RELOC)))
         && h.ram_base == now.ram_base && h.bonus_base == now.bonus_base
         && h.heap1 == now.heap1 && h.heap1_size == now.heap1_size
         && h.heap2 == now.heap2 && h.heap2_size == now.heap2_size
@@ -399,9 +571,23 @@ bool gw_state_load(const char *path)
         odroid_system_switch_app(0);
         return false;
     }
+    if (h.pack_base != g.pack_base) {
+        /* The pack is at another flash address than when this state was saved (other games
+         * were opened in between and the flash cache went round): every pointer into it. */
+        uint32_t count = 0;
+        if (!st_relocate(&h, at, len, &count)) {
+            printf("NXEngine: state %s: pointers into the pack could not be adjusted\n", path);
+            odroid_system_switch_app(0);
+            return false;
+        }
+        char note[64];
+        snprintf(note, sizeof note, "ok, pack moved: %u pointers adjusted", (unsigned)count);
+        st_log("load", path, note, &h);
+    } else {
+        st_log("load", path, "ok", &h);
+    }
     g.loaded = 1;
     g.loaded_ticks = h.ticks;
-    st_log("load", path, "ok", &h);
     return true;
 }
 

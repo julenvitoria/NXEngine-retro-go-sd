@@ -241,6 +241,7 @@ void app_main(uint8_t load_state, uint8_t start_paused, int8_t save_slot)
     common_emu_state.pause_after_frames = start_paused ? 2 : 0;
 
     gw_mem_init();
+    gw_state_raw_init();
     gw_mem_log("boot");
     boot_banner("Cave Story", "loading pack...");
 
@@ -264,6 +265,27 @@ void app_main(uint8_t load_state, uint8_t start_paused, int8_t save_slot)
         if (!gw_nx_resolve_nxpk_path(nxpk_path, sizeof(nxpk_path)))
             fatal_return_to_launcher("nxpk path", "too long");
         printf("NXEngine: loading %s\n", nxpk_path);
+#ifdef NX_TEST_RELOC
+        /* Test builds (make TEST_RELOC=1): every other start uses a copy of the pack,
+         * <name>_b.nxpk, which the flash cache keeps at another address. A state saved in
+         * one start and loaded in the next then has to adjust its pointers into the pack. */
+        {
+            int turn = 0;
+            FILE *tf = fopen(GW_NX_SAVE_DIR "/cavestory_reloc.txt", "rb");
+            if (tf) {
+                turn = (fgetc(tf) == '1');
+                fclose(tf);
+            }
+            tf = fopen(GW_NX_SAVE_DIR "/cavestory_reloc.txt", "wb");
+            if (tf) {
+                fputc(turn ? '0' : '1', tf);
+                fclose(tf);
+            }
+            size_t n = strlen(nxpk_path);
+            if (turn && n > 5 && n + 2 < sizeof(nxpk_path))
+                strcpy(nxpk_path + n - 5, "_b.nxpk");
+        }
+#endif
         pack = odroid_overlay_cache_file_in_flash(nxpk_path, &pack_sz, false);
         if (!pack || pack_sz == 0)
             fatal_return_to_launcher("missing nxpk", nxpk_path);

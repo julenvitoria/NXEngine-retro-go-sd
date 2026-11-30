@@ -18,6 +18,14 @@ const char *gw_state_off_reason(void);                /* NULL: states are availa
 void gw_state_in_loop(int on);                        /* the game loop is running (main.cpp) */
 int gw_state_loop(void);
 
+/* Raw bytes: pixels, samples, text. Call it for every buffer of that kind once it has been
+ * allocated (a static array, a bump allocation or a heap block; anything else is ignored).
+ * When the pack sits at another flash address than when a state was saved, every pointer into
+ * it is adjusted on load by looking for values in the pack's old range; raw bytes can look
+ * like such a value by chance, so they are skipped. Never mark memory that holds pointers. */
+void gw_state_raw(const void *p, size_t n);
+void gw_state_raw_init(void);                         /* once, after gw_mem_init() */
+
 bool gw_state_save(const char *path);
 bool gw_state_load(const char *path);
 

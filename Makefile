@@ -49,6 +49,13 @@ ifeq ($(MEMLOG),1)
 CORE_C_DEFS += -DNX_MEMLOG=1
 endif
 
+# Test builds: every other start loads a copy of the pack (<name>_b.nxpk, which you put on
+# the card next to the pack), so a save state has to adjust its pointers into the pack.
+# Usage: make TEST_RELOC=1 MEMLOG=1
+ifeq ($(TEST_RELOC),1)
+CORE_C_DEFS += -DNX_TEST_RELOC=1
+endif
+
 # Memory test builds: a new game starts in a heavy map, with the Polar Star and 50 HP.
 # Usage: make TEST_START=weed   (Grasstown)   or   make TEST_START=sand   (Sand Zone)
 ifeq ($(TEST_START),weed)

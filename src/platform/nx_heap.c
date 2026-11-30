@@ -35,6 +35,7 @@
 #define NX_HDR        8u
 #define NX_MAGIC_USED 0x4E58A55Au
 #define NX_MAGIC_FREE 0x4E585AA5u
+#define NX_MAGIC_RAW  0x4E58A5A5u      /* in use, and holds raw bytes: no pointers (nx_heap_set_raw) */
 #define NX_MIN_SPLIT  (NX_HDR + 16u)
 
 typedef struct nx_block {
@@ -53,6 +54,8 @@ static nx_heap_stats_t s_st;
 static int s_fw_live;              /* blocks got from the firmware heap, not yet freed */
 static uint8_t *s_base2;
 static uint32_t s_size2;
+
+void nx_heap_set_raw(void *p);
 
 static inline int ours(const void *p)
 {
@@ -141,7 +144,7 @@ static void *heap_alloc(size_t n)
 static void heap_free(void *p)
 {
     nx_block_t *b = (nx_block_t *)((uint8_t *)p - NX_HDR);
-    if (b->magic != NX_MAGIC_USED) {        /* double free / corruption: leave it */
+    if (b->magic != NX_MAGIC_USED && b->magic != NX_MAGIC_RAW) {   /* double free / corruption: leave it */
         s_st.bad_frees++;
         return;
     }
@@ -240,6 +243,8 @@ void *nx_realloc(void *p, size_t n)
     if (!q)
         return NULL;
     memcpy(q, p, have);
+    if (((const nx_block_t *)((const uint8_t *)p - NX_HDR))->magic == NX_MAGIC_RAW)
+        nx_heap_set_raw(q);
     heap_free(p);
     return q;
 }
@@ -247,6 +252,37 @@ void *nx_realloc(void *p, size_t n)
 /* Blocks the game holds in the firmware heap (a save state cannot cover them). */
 int nx_heap_fw_live(void) { return s_fw_live; }
 void nx_heap_note_fw_alloc(void) { s_fw_live++; }
+
+/* This block holds raw bytes (pixels, samples, text), never pointers. Save states use it when
+ * they have to adjust pointers (gw_state.c); the mark goes away with the block. */
+void nx_heap_set_raw(void *p)
+{
+    if (!p || !ours(p))
+        return;
+    nx_block_t *b = (nx_block_t *)((uint8_t *)p - NX_HDR);
+    if (b->magic == NX_MAGIC_USED)
+        b->magic = NX_MAGIC_RAW;
+}
+
+/* Every block of the first region, in address order. kind: 0 free, 1 in use, 2 in use and raw.
+ * Returns 0 if the chain of blocks does not add up (a damaged heap). */
+int nx_heap_walk(void (*fn)(uint8_t *payload, uint32_t len, int kind, void *ctx), void *ctx)
+{
+    uint32_t off = 0;
+    while (s_base && off < s_size) {
+        nx_block_t *b = (nx_block_t *)(s_base + off);
+        int kind;
+        if (b->magic == NX_MAGIC_FREE) kind = 0;
+        else if (b->magic == NX_MAGIC_USED) kind = 1;
+        else if (b->magic == NX_MAGIC_RAW) kind = 2;
+        else return 0;
+        if (b->size < NX_HDR || (b->size & (NX_ALIGN - 1u)) || b->size > s_size - off)
+            return 0;
+        fn((uint8_t *)b + NX_HDR, b->size - NX_HDR, kind, ctx);
+        off += b->size;
+    }
+    return 1;
+}
 
 int nx_heap_owns(const void *p)
 {

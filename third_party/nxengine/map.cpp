@@ -1,4 +1,7 @@
 
+#ifdef NXENGINE_GW
+#include "platform/gw_state.h"
+#endif
 #include "nx.h"
 #include "map.h"
 #include "map.fdh"
@@ -37,6 +40,8 @@ char fname[MAXPATHLEN];
 	game.curmap = stage_no;		// do it now so onspawn events will have it
 #ifdef NXENGINE_GW
 	gw_mem_report("stage", stage_no);
+	gw_state_raw(map.tiles, sizeof(map.tiles));		/* tile numbers and stage names: raw bytes */
+	gw_state_raw(stages, sizeof(stages));
 #endif
 	
     if (use_palette)

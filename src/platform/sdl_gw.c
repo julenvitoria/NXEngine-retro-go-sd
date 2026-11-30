@@ -368,6 +368,7 @@ static int gw_surface_make_writable(SDL_Surface *s)
                s->w, s->h, (unsigned)s->pitch, (unsigned)nbytes);
         return -1;
     }
+    gw_state_raw(ram, nbytes);
 
     if (s->flags & SDL_GW_BOTTOMUP) {
         int row = s->pitch;
@@ -490,6 +491,7 @@ SDL_Surface *SDL_SetVideoMode(int w, int h, int bpp, Uint32 flags)
     {
         size_t nbytes = lut8 ? (size_t)w * (size_t)h : (size_t)w * (size_t)h * 2;
         s_screen->pixels = gw_alloc(nbytes);
+        gw_state_raw(s_screen->pixels, nbytes);
         if (!s_screen->pixels) {
             printf("SDL_SetVideoMode: OOM backbuffer %u B\n", (unsigned)nbytes);
             if (s_screen->format->palette) {
@@ -546,6 +548,7 @@ SDL_Surface *SDL_CreateRGBSurface(Uint32 flags, int width, int height, int depth
         s->pitch = (Uint16)((width + 3) & ~3);
     size_t nbytes = (size_t)s->pitch * (size_t)height;
     s->pixels = gw_alloc(nbytes ? nbytes : 1);
+    gw_state_raw(s->pixels, nbytes);
     if (!s->pixels) {
         gw_free_ahb(s->format);
         gw_free_ahb(s);
@@ -1474,6 +1477,7 @@ void gw_sdl_audio_pump(void)
     int stereo_samples = s_audio.samples;
     int bytes = stereo_samples * s_audio.channels * 2;
     static uint8_t mixbuf[4096];
+    gw_state_raw(mixbuf, sizeof(mixbuf));
     if (bytes > (int)sizeof(mixbuf))
         bytes = (int)sizeof(mixbuf);
     memset(mixbuf, 0, (size_t)bytes);
@@ -1696,6 +1700,7 @@ SDL_Surface *SDL_LoadBMP(const char *file)
 
         uint32_t need = (uint32_t)width * (uint32_t)height;
         uint8_t *ram = (uint8_t *)gw_alloc(need);
+        gw_state_raw(ram, need);
         if (!ram) {
             set_err("LoadBMP unpack4 OOM");
             return NULL;
