@@ -132,6 +132,13 @@ SDL_Surface *image;
 		return 1;
 	}
 	
+#ifdef NX_MEMLOG
+	{	/* (test builds: which image the next palette_add is for) */
+		extern const char *gw_pal_name;
+		const char *b = strrchr(pbm_name, '/');
+		gw_pal_name = b ? b + 1 : pbm_name;
+	}
+#endif
 	fSurface = Scale(image, SCALE, use_colorkey, true, use_display_format);
 	return (fSurface == NULL);
 }

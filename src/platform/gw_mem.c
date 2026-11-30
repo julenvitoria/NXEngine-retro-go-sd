@@ -141,6 +141,12 @@ void gw_mem_report(const char *tag, int stage)
 			        (unsigned)s_hist[i].ahb, (unsigned)s_hist[i].heap);
 		}
 	}
+#ifdef NX_MEMLOG
+	{
+		void gw_pal_dump(FILE *f);
+		gw_pal_dump(f);
+	}
+#endif
 	fprintf(f, "\nbump memory taken while playing (bytes x times, caller):\n");
 	for (int i = 0; i < WHO_N && s_who[i].count; i++)
 		fprintf(f, "  %u x %u, %08x\n", (unsigned)s_who[i].size, (unsigned)s_who[i].count, (unsigned)s_who[i].lr);

@@ -12,6 +12,40 @@
 static SDL_Color screenpal[MAX_COLORS];
 int ncolors = -1;
 
+#ifdef NX_MEMLOG
+/* Test builds (make MEMLOG=1): what each image got of the screen's 240 colours, for the
+ * memory report. A colour that found no free slot is given the nearest one there is. */
+const char *gw_pal_name;
+#define PAL_EV_N 48
+static struct {
+	char name[20];
+	short stage, used, before, after, nearest;
+	int worst;                      /* largest squared distance of a nearest match */
+	uint8_t want[3], got[3];        /* that colour, and the one it was given */
+} s_pal_ev[PAL_EV_N];
+static int s_pal_evs;
+static int s_pal_nearest, s_pal_worst;
+static uint8_t s_pal_want[3], s_pal_got[3];
+
+extern "C" void gw_pal_dump(FILE *f)
+{
+	fprintf(f, "\npalette (stage: image, colours it uses, screen colours before -> after, "
+	           "given the nearest instead: n, worst case wanted -> got):\n");
+	int first = s_pal_evs > PAL_EV_N ? s_pal_evs - PAL_EV_N : 0;
+	for (int e = first; e < s_pal_evs; e++)
+	{
+		int i = e % PAL_EV_N;
+		fprintf(f, "  %d: %s, %d, %d -> %d", s_pal_ev[i].stage, s_pal_ev[i].name, s_pal_ev[i].used,
+		        s_pal_ev[i].before, s_pal_ev[i].after);
+		if (s_pal_ev[i].nearest)
+			fprintf(f, ", nearest %d, %02x%02x%02x -> %02x%02x%02x", s_pal_ev[i].nearest,
+			        s_pal_ev[i].want[0], s_pal_ev[i].want[1], s_pal_ev[i].want[2],
+			        s_pal_ev[i].got[0], s_pal_ev[i].got[1], s_pal_ev[i].got[2]);
+		fprintf(f, "\n");
+	}
+}
+#endif
+
 // clear out all palette entries
 void palette_reset(void)
 {
@@ -62,6 +96,11 @@ int i;
 	int n_used = 0;
 	for (i = 0; i < MAX_COLORS; i++)
 		if (used[i]) n_used++;
+#ifdef NX_MEMLOG
+	int pal_before = ncolors;
+	s_pal_nearest = 0;
+	s_pal_worst = -1;
+#endif
 	stat("palette_add: %d used colors (pal slots %d), screen has %d",
 	     n_used, pal->ncolors, ncolors);
 
@@ -85,6 +124,23 @@ int i;
 #endif
 	
 	SDL_SetColors(screen->GetSDLSurface(), screenpal, 0, ncolors);
+
+#ifdef NX_MEMLOG
+	{
+		int i2 = s_pal_evs++ % PAL_EV_N;
+		memset(&s_pal_ev[i2], 0, sizeof(s_pal_ev[i2]));
+		strncpy(s_pal_ev[i2].name, gw_pal_name ? gw_pal_name : "?", sizeof(s_pal_ev[i2].name) - 1);
+		gw_pal_name = NULL;
+		s_pal_ev[i2].stage = (short)game.curmap;
+		s_pal_ev[i2].used = (short)n_used;
+		s_pal_ev[i2].before = (short)pal_before;
+		s_pal_ev[i2].after = (short)ncolors;
+		s_pal_ev[i2].nearest = (short)s_pal_nearest;
+		s_pal_ev[i2].worst = s_pal_worst;
+		memcpy(s_pal_ev[i2].want, s_pal_want, 3);
+		memcpy(s_pal_ev[i2].got, s_pal_got, 3);
+	}
+#endif
 
 #ifdef NXENGINE_GW
 	/* Sheets stay XIP in flash — attach a 256-byte index remap for blit,
@@ -152,6 +208,14 @@ int i;
 				best = i;
 			}
 		}
+#ifdef NX_MEMLOG
+		s_pal_nearest++;
+		if (bestd > s_pal_worst) {
+			s_pal_worst = bestd;
+			s_pal_want[0] = r; s_pal_want[1] = g; s_pal_want[2] = b;
+			s_pal_got[0] = screenpal[best].r; s_pal_got[1] = screenpal[best].g; s_pal_got[2] = screenpal[best].b;
+		}
+#endif
 		return best;
 #else
 		staterr("palette_alloc: out of color space!");
